@@ -1,0 +1,213 @@
+@page "/movements"
+@attribute [Authorize(Roles = Roles.AdminOrStaff)]
+@inherits LiveComponent
+@inject CatalogService Catalog
+@inject InventoryService Inventory
+@inject DashboardService Dashboard
+@inject CurrentActor Me
+
+<PageTitle>入出庫の記録 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>入出庫の記録</h1>
+        <p class="muted">種類 → 商品 → 数 の順にタップして「記録する」。タブレットでも押しやすい大きさにしています。</p>
+    </div>
+</div>
+
+<div class="type-switch" role="radiogroup" aria-label="種類">
+    @foreach (var t in _types)
+    {
+        <button type="button" role="radio" aria-checked="@(_type == t)" class="type-btn @Fmt.MovementClass(t) @(_type == t ? "selected" : "")" @onclick="() => _type = t">
+            <span class="type-name">@StockMath.TypeLongName(t)</span>
+            <span class="type-hint">@Hint(t)</span>
+        </button>
+    }
+</div>
+
+<div class="record-layout">
+    <section class="picker" aria-label="商品を選ぶ">
+        <div class="chips">
+            <button type="button" class="chip @(_category == "" ? "selected" : "")" @onclick='() => _category = ""'>すべて</button>
+            @foreach (var c in _categories)
+            {
+                <button type="button" class="chip @(_category == c ? "selected" : "")" @onclick="() => _category = c">@c</button>
+            }
+        </div>
+        <input type="search" class="search-lg" placeholder="商品名で探す" @bind="_q" @bind:event="oninput" aria-label="商品名で探す" />
+        <div class="tiles">
+            @foreach (var r in VisibleRows)
+            {
+                var p = r.Product;
+                <button type="button" class="tile @(p.Id == _selectedId ? "selected" : "") @(r.NeedsOrder ? "tile-warn" : "")" @onclick="() => Select(p.Id)">
+                    <span class="tile-name">@p.Name</span>
+                    <span class="tile-stock">
+                        @if (r.NeedsOrder)
+                        {
+                            <span class="badge badge-warn">▲</span>
+                        }
+                        <strong>@p.Stock</strong> <small>@p.Unit</small>
+                    </span>
+                </button>
+            }
+        </div>
+    </section>
+
+    <aside class="record-panel" aria-label="記録する">
+        @if (Selected is { } sel)
+        {
+            <div class="panel-product">
+                <span class="mv @Fmt.MovementClass(_type)">@StockMath.TypeLongName(_type)</span>
+                <h2>@sel.Product.Name</h2>
+                <p class="muted">いまの在庫 <strong class="qty">@sel.Product.Stock</strong> @sel.Product.Unit ・ 発注点 @sel.Product.ReorderPoint</p>
+            </div>
+            <div class="stepper" aria-label="数量">
+                <button type="button" class="step" @onclick="() => _qty = Math.Max(1, _qty - 1)" aria-label="1つ減らす">−</button>
+                <input type="number" inputmode="numeric" min="1" @bind="_qty" aria-label="数量" />
+                <button type="button" class="step" @onclick="() => _qty++" aria-label="1つ増やす">＋</button>
+                <span class="unit">@sel.Product.Unit</span>
+            </div>
+            <div class="quick">
+                @foreach (var n in new[] { 1, 2, 3, 5, 10 })
+                {
+                    <button type="button" class="chip @(_qty == n ? "selected" : "")" @onclick="() => _qty = n">@n</button>
+                }
+            </div>
+            <p class="after">記録すると在庫は <strong>@After(sel.Product.Stock)</strong> @sel.Product.Unit になります</p>
+            <input type="text" class="memo" placeholder="メモ（任意）例: 割れていた・店頭で販売" @bind="_note" maxlength="200" aria-label="メモ" />
+            <button type="button" class="btn btn-primary btn-lg btn-block" disabled="@_busy" @onclick="RecordAsync">記録する</button>
+        }
+        else
+        {
+            <div class="empty">左の一覧から商品を選んでください。</div>
+        }
+
+        @if (_message is not null)
+        {
+            <div class="alert @(_ok ? "alert-success" : "alert-error")" role="status">@_message</div>
+        }
+        @if (_alertNote is not null)
+        {
+            <div class="alert alert-warn" role="status">@_alertNote</div>
+        }
+    </aside>
+</div>
+
+<section class="card">
+    <div class="card-head"><h2>今日の記録</h2><span class="small muted">ほかの端末で記録した分も、ここに出ます</span></div>
+    @if (_today.Count == 0)
+    {
+        <div class="empty">今日はまだ記録がありません。</div>
+    }
+    else
+    {
+        <ul class="feed">
+            @foreach (var m in _today)
+            {
+                <li>
+                    <span class="small muted">@Fmt.Time(m.OccurredAt)</span>
+                    <span class="mv @Fmt.MovementClass(m.Type)">@StockMath.TypeName(m.Type)</span>
+                    <span class="grow">@m.Product?.Name @if (!string.IsNullOrEmpty(m.Note)) { <span class="small muted">（@m.Note）</span> }</span>
+                    <span class="num"><strong>@Fmt.Signed(m.Delta)</strong> <span class="small muted">→ @m.StockAfter</span></span>
+                    <span class="small muted">@m.Actor</span>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private readonly MovementType[] _types = [MovementType.Receive, MovementType.Use, MovementType.Sale, MovementType.Waste];
+    private List<StockRow> _rows = [];
+    private List<string> _categories = [];
+    private List<StockMovement> _today = [];
+    private MovementType _type = MovementType.Use;
+    private string _category = "";
+    private string _q = "";
+    private int? _selectedId;
+    private int _qty = 1;
+    private string? _note;
+    private string? _message;
+    private string? _alertNote;
+    private bool _ok;
+    private bool _busy;
+
+    [SupplyParameterFromQuery(Name = "product")]
+    private int? ProductParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "type")]
+    private string? TypeParam { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _selectedId = ProductParam;
+        if (Enum.TryParse<MovementType>(TypeParam, true, out var t) && t != MovementType.Adjust) _type = t;
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _rows = await Catalog.StockListAsync();
+        _categories = _rows.Select(r => r.Product.Category).Distinct().ToList();
+        _today = await Dashboard.TodayMovementsAsync(15);
+    }
+
+    private IEnumerable<StockRow> VisibleRows => _rows
+        .Where(r => _category == "" || r.Product.Category == _category)
+        .Where(r => string.IsNullOrWhiteSpace(_q) || r.Product.Name.Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private StockRow? Selected => _rows.FirstOrDefault(r => r.Product.Id == _selectedId);
+
+    private void Select(int id)
+    {
+        _selectedId = id;
+        _qty = 1;
+        _message = null;
+        _alertNote = null;
+    }
+
+    private int After(int stock) => _type == MovementType.Receive ? stock + _qty : stock - _qty;
+
+    private static string Hint(MovementType t) => t switch
+    {
+        MovementType.Receive => "届いた",
+        MovementType.Use => "お店で使った",
+        MovementType.Sale => "物販で売れた",
+        MovementType.Waste => "期限切れ・破損",
+        _ => "",
+    };
+
+    private async Task RecordAsync()
+    {
+        if (Selected is not { } sel || _busy) return;
+        _busy = true;
+        try
+        {
+            var actor = await Me.GetAsync();
+            var r = await Inventory.RecordAsync(new RecordRequest(sel.Product.Id, _type, _qty, _note), actor);
+            _ok = r.Succeeded;
+            _alertNote = null;
+            if (r.Succeeded)
+            {
+                _message = $"記録しました: {sel.Product.Name} {StockMath.TypeName(_type)} {Fmt.Signed(r.Movement!.Delta)} → 在庫 {r.StockAfter} {sel.Product.Unit}";
+                if (r.AlertCreated is not null)
+                {
+                    _alertNote = $"在庫が発注点（{sel.Product.ReorderPoint}）を下回りました。管理者にお知らせを出しました。";
+                }
+
+                _qty = 1;
+                _note = null;
+            }
+            else
+            {
+                _message = r.Error;
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

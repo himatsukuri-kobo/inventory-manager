@@ -1,0 +1,51 @@
+@page "/orders"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject OrderService OrderSvc
+@inject ShopClock Clock
+
+<PageTitle>発注書・入荷 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>発注書・入荷</h1>
+        <p class="muted">発注中の発注書は、届いたら「入荷を記録」。入出庫の画面で入荷を記録しても、古い発注書から順に「届いた」になります。</p>
+    </div>
+    <a class="btn btn-primary" href="/orders/plan">発注リストへ</a>
+</div>
+
+<div class="card flush scroll-x">
+    <table class="table">
+        <thead>
+            <tr><th>状態</th><th>発注番号</th><th>仕入先</th><th>発注日</th><th>届く予定</th><th class="num">品目</th><th class="num">金額（税抜）</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var o in _orders)
+            {
+                var late = o.Status == PurchaseOrderStatus.Ordered && o.ExpectedOn < Clock.Today;
+                <tr class="@(o.Status == PurchaseOrderStatus.Ordered ? "" : "row-done")">
+                    <td>
+                        <span class="badge @(o.Status switch { PurchaseOrderStatus.Ordered => "badge-info", PurchaseOrderStatus.Received => "badge-ok", _ => "badge-muted" })">@OrderService.StatusName(o.Status)</span>
+                        @if (late)
+                        {
+                            <span class="badge badge-warn">遅れ</span>
+                        }
+                    </td>
+                    <td class="mono"><a href="/orders/@o.Id">@o.Number</a></td>
+                    <td>@o.Supplier?.Name</td>
+                    <td class="small">@Fmt.DateTime(o.OrderedAt)</td>
+                    <td class="small">@(o.Status == PurchaseOrderStatus.Received && o.ReceivedAt is { } r ? $"{Fmt.DateTime(r)} 入荷" : Fmt.Date(o.ExpectedOn))</td>
+                    <td class="num">@o.Lines.Count</td>
+                    <td class="num">@Fmt.Num(o.Total)</td>
+                    <td class="nowrap"><a class="text-link" href="/orders/@o.Id">開く</a> ・ <a class="text-link" href="/orders/@o.Id/print" target="_blank">発注書</a></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<PurchaseOrder> _orders = [];
+
+    protected override async Task LoadAsync() => _orders = await OrderSvc.ListAsync();
+}

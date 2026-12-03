@@ -1,0 +1,12 @@
+{
+  "name": "inventory-manager-screenshots",
+  "private": true,
+  "type": "module",
+  "description": "在庫・発注の管理ツールの主要画面のスクリーンショットを撮る（Playwright）",
+  "scripts": {
+    "shoot": "node shoot.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

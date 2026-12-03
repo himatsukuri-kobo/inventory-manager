@@ -1,0 +1,159 @@
+@page "/orders/plan"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject OrderService Orders
+@inject CatalogService Catalog
+@inject CurrentActor Me
+@inject NavigationManager Nav
+@inject ShopClock Clock
+
+<PageTitle>発注リスト | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>発注リスト</h1>
+        <p class="muted">
+            「現在庫 ＋ 発注中」が発注点を下回った品目です。発注数の目安 ＝ 適正在庫 − 現在庫 − 発注中 を、1回の発注単位（ロット）の倍数に切り上げています。
+            数は直せます（ロットの倍数にそろえます）。
+        </p>
+    </div>
+    @if (_groups.Count > 0)
+    {
+        <a class="btn btn-ghost" href="/orders/plan.csv" download target="_blank">すべて CSV で出す</a>
+    }
+</div>
+
+@if (_message is not null)
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-error")" role="status">@_message</div>
+}
+
+@if (_groups.Count == 0)
+{
+    <div class="empty">いま発注が必要な品目はありません。</div>
+}
+
+@foreach (var g in _groups)
+{
+    var supplier = _suppliers.FirstOrDefault(s => s.Id == g.SupplierId);
+    <section class="card supplier-card">
+        <div class="card-head">
+            <div>
+                <h2>@g.SupplierName</h2>
+                @if (supplier is not null)
+                {
+                    <div class="small muted">
+                        <span class="badge badge-brand">@OrderService.MethodName(supplier.OrderMethod) で発注</span>
+                        届くまで約 @supplier.LeadTimeDays 日（@Fmt.Date(Clock.Today.AddDays(supplier.LeadTimeDays)) ごろ）
+                        @if (!string.IsNullOrEmpty(supplier.Note))
+                        {
+                            <span> ・ @supplier.Note</span>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="total">
+                <span class="small muted">合計（税抜）</span>
+                <strong>@Fmt.Yen(Total(g))</strong>
+            </div>
+        </div>
+        <div class="scroll-x">
+            <table class="table plan-table">
+                <thead>
+                    <tr>
+                        <th class="center">発注</th>
+                        <th>商品</th>
+                        <th class="num">現在庫</th>
+                        <th class="num">発注点</th>
+                        <th class="num">適正在庫</th>
+                        <th class="num">発注中</th>
+                        <th class="num">発注単位</th>
+                        <th class="num">発注数</th>
+                        <th class="num">単価</th>
+                        <th class="num">金額</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var l in g.Lines)
+                    {
+                        var i = l.Item;
+                        var included = !_excluded.Contains(i.ProductId);
+                        <tr class="@(included ? "" : "row-inactive")">
+                            <td class="center"><input type="checkbox" checked="@included" @onchange="e => Toggle(i.ProductId, (bool)e.Value!)" aria-label="@i.Name を発注する" /></td>
+                            <td>@i.Name <div class="small muted">@i.Category</div></td>
+                            <td class="num"><strong class="warn-text">@i.Stock</strong> <span class="small muted">@i.Unit</span></td>
+                            <td class="num">@i.ReorderPoint</td>
+                            <td class="num">@i.TargetStock</td>
+                            <td class="num">@(i.OnOrder > 0 ? i.OnOrder.ToString(CultureInfo.InvariantCulture) : "—")</td>
+                            <td class="num">@i.OrderLot</td>
+                            <td class="num">
+                                <input class="qty-input" type="number" inputmode="numeric" min="0" step="@i.OrderLot" value="@Qty(l)"
+                                       @onchange="e => SetQty(i, e.Value)" aria-label="@i.Name の発注数" />
+                                <span class="small muted">@i.Unit</span>
+                            </td>
+                            <td class="num">@Fmt.Num(i.UnitPrice)</td>
+                            <td class="num">@Fmt.Num(included ? Qty(l) * i.UnitPrice : 0)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="card-actions">
+            <a class="btn btn-ghost" href="/orders/plan.csv?supplierId=@g.SupplierId" download target="_blank">CSV</a>
+            <button type="button" class="btn btn-primary" disabled="@_busy" @onclick="() => PlaceAsync(g)">発注済みにして発注書を作る</button>
+        </div>
+    </section>
+}
+
+@code {
+    private IReadOnlyList<SupplierGroup> _groups = [];
+    private List<Supplier> _suppliers = [];
+    private readonly Dictionary<int, int> _qty = [];
+    private readonly HashSet<int> _excluded = [];
+    private string? _message;
+    private bool _ok;
+    private bool _busy;
+
+    protected override async Task LoadAsync()
+    {
+        _groups = await Orders.GetPlanAsync();
+        _suppliers = await Catalog.SuppliersAsync();
+    }
+
+    private int Qty(OrderSuggestion l) => _qty.TryGetValue(l.Item.ProductId, out var q) ? q : l.Quantity;
+
+    private int Total(SupplierGroup g) => g.Lines.Where(l => !_excluded.Contains(l.Item.ProductId)).Sum(l => Qty(l) * l.Item.UnitPrice);
+
+    private void SetQty(PlanItem item, object? value)
+    {
+        if (int.TryParse(value?.ToString(), out var n)) _qty[item.ProductId] = OrderPlanner.RoundUpToLot(n, item.OrderLot);
+    }
+
+    private void Toggle(int productId, bool on)
+    {
+        if (on) _excluded.Remove(productId);
+        else _excluded.Add(productId);
+    }
+
+    private async Task PlaceAsync(SupplierGroup g)
+    {
+        _busy = true;
+        try
+        {
+            var lines = g.Lines.Where(l => !_excluded.Contains(l.Item.ProductId)).Select(l => new OrderLineInput(l.Item.ProductId, Qty(l))).ToList();
+            var r = await Orders.PlaceOrderAsync(g.SupplierId, lines, await Me.GetAsync());
+            _ok = r.Succeeded;
+            if (r.Succeeded)
+            {
+                Nav.NavigateTo($"/orders/{r.Order!.Id}?placed=1");
+                return;
+            }
+
+            _message = r.Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

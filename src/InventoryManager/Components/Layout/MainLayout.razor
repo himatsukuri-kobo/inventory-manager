@@ -1,0 +1,61 @@
+@inherits LayoutComponentBase
+@inject IOptions<ShopOptions> Shop
+
+<header class="app-header">
+    <div class="container header-inner">
+        <a class="app-brand" href="/">
+            <img src="favicon.svg" alt="" width="30" height="30" />
+            <span>在庫・発注<small>@Shop.Value.Name</small></span>
+        </a>
+        <AuthorizeView>
+            <Authorized>
+                <div class="header-right">
+                    <AuthorizeView Roles="@Roles.Admin" Context="admin">
+                        <NotificationBell />
+                    </AuthorizeView>
+                    <span class="who">
+                        @(context.User.FindFirst(AppClaimsFactory.DisplayNameClaim)?.Value)
+                        <span class="badge @(context.User.IsInRole(Roles.Admin) ? "badge-brand" : "badge-muted")">@(context.User.IsInRole(Roles.Admin) ? "管理者" : "スタッフ")</span>
+                    </span>
+                    <form method="post" action="/Account/Logout" class="logout">
+                        <button type="submit" class="link-button">ログアウト</button>
+                    </form>
+                </div>
+            </Authorized>
+        </AuthorizeView>
+    </div>
+    <AuthorizeView>
+        <Authorized>
+            <nav class="app-nav" aria-label="メニュー">
+                <div class="container">
+                    <AuthorizeView Roles="@Roles.Admin" Context="admin">
+                        <Authorized>
+                            <NavLink href="/" Match="NavLinkMatch.All">ダッシュボード</NavLink>
+                            <NavLink href="/stock">在庫一覧</NavLink>
+                            <NavLink href="/movements">入出庫</NavLink>
+                            <NavLink href="/orders/plan" Match="NavLinkMatch.All">発注リスト</NavLink>
+                            <NavLink href="/orders" Match="NavLinkMatch.All">発注書・入荷</NavLink>
+                            <NavLink href="/stocktake">棚卸</NavLink>
+                            <NavLink href="/history">履歴</NavLink>
+                            <NavLink href="/notifications">通知</NavLink>
+                            <NavLink href="/suppliers">仕入先</NavLink>
+                        </Authorized>
+                        <NotAuthorized>
+                            <NavLink href="/movements">入出庫</NavLink>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </div>
+            </nav>
+        </Authorized>
+    </AuthorizeView>
+</header>
+
+<main class="container" role="main">
+    @Body
+</main>
+
+<footer class="app-footer">
+    <div class="container">
+        <p class="credit">在庫・発注の管理ツール デモ（店名・仕入先・商品・数字はすべて架空です）／ 制作: ひまつくり工房</p>
+    </div>
+</footer>

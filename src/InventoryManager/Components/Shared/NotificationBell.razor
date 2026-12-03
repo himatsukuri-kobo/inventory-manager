@@ -1,0 +1,33 @@
+@implements IDisposable
+@inject NotificationQuery Notifications
+@inject InventoryEvents Events
+
+<a class="bell @(_unread > 0 ? "has-unread" : "")" href="/notifications" title="お知らせ" aria-label="お知らせ（未読 @_unread 件）">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z" fill="currentColor" /></svg>
+    @if (_unread > 0)
+    {
+        <span class="bell-count">@_unread</span>
+    }
+</a>
+
+@code {
+    private int _unread;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _unread = await Notifications.UnreadCountAsync();
+        Events.Changed += OnChanged;
+    }
+
+    private void OnChanged(InventoryChange change)
+    {
+        if (change != InventoryChange.Notified) return;
+        _ = InvokeAsync(async () =>
+        {
+            _unread = await Notifications.UnreadCountAsync();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose() => Events.Changed -= OnChanged;
+}

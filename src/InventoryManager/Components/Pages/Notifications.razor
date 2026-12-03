@@ -1,0 +1,153 @@
+@page "/notifications"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@using InventoryManager.Services.Notifications
+@inject NotificationQuery Query
+@inject IOptions<NotifyOptions> Options
+
+<PageTitle>通知 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>通知</h1>
+        <p class="muted">在庫が発注点を下回ると、ここにある行き先にお知らせを出します。同じ商品は、入荷して発注点以上に戻るまで1回だけです（出庫のたびには鳴りません）。</p>
+    </div>
+    @if (_tab == NotificationChannel.InApp)
+    {
+        <button type="button" class="btn btn-ghost" @onclick="() => Query.MarkAllReadAsync()">すべて既読にする</button>
+    }
+</div>
+
+<div class="channel-status">
+    <div class="ch"><strong>画面のお知らせ</strong><span class="badge badge-ok">いつも出す</span></div>
+    <div class="ch"><strong>メール</strong>
+        @if (Options.Value.EmailEnabled)
+        {
+            <span class="badge badge-info">送信箱に残す</span> <span class="small muted">宛先 @Options.Value.EmailTo</span>
+        }
+        else
+        {
+            <span class="badge badge-muted">止めている</span>
+        }
+    </div>
+    <div class="ch"><strong>Slack</strong>@StatusBadge(Options.Value.SlackEnabled, Options.Value.SlackLive)</div>
+    <div class="ch"><strong>Chatwork</strong>@StatusBadge(Options.Value.ChatworkEnabled, Options.Value.ChatworkLive)</div>
+</div>
+
+<div class="tabs" role="tablist">
+    @foreach (var c in Enum.GetValues<NotificationChannel>())
+    {
+        <button type="button" role="tab" aria-selected="@(_tab == c)" class="tab @(_tab == c ? "selected" : "")" @onclick="() => SwitchAsync(c)">
+            @TabName(c) <span class="count">@_counts.GetValueOrDefault(c)</span>
+        </button>
+    }
+</div>
+
+@if (_items.Count == 0)
+{
+    <div class="empty">まだありません。</div>
+}
+
+<div class="notice-list">
+    @foreach (var n in _items)
+    {
+        <article class="notice @(n.Channel == NotificationChannel.InApp && !n.IsRead ? "unread" : "")">
+            <header>
+                <span class="small muted">@Fmt.DateTime(n.CreatedAt)</span>
+                <span class="badge @StatusClass(n.Status)">@StatusName(n.Status)</span>
+                @if (n.Channel != NotificationChannel.InApp && !string.IsNullOrEmpty(n.Recipient))
+                {
+                    <span class="small muted">宛先: @n.Recipient</span>
+                }
+            </header>
+            <h3>@n.Title</h3>
+            @if (n.Channel is NotificationChannel.Slack or NotificationChannel.Chatwork)
+            {
+                <details open="@(n == _items[0])">
+                    <summary class="small">送る中身（@(n.Channel == NotificationChannel.Slack ? "JSON" : "フォーム")）</summary>
+                    <pre class="payload">@(n.Channel == NotificationChannel.Chatwork ? Uri.UnescapeDataString(n.Payload ?? "") : n.Payload)</pre>
+                </details>
+            }
+            else
+            {
+                <pre class="body">@n.Body</pre>
+            }
+            @if (!string.IsNullOrEmpty(n.Error))
+            {
+                <p class="small warn-text">エラー: @n.Error</p>
+            }
+        </article>
+    }
+</div>
+
+@code {
+    private NotificationChannel _tab = NotificationChannel.InApp;
+    private List<Notification> _items = [];
+    private Dictionary<NotificationChannel, int> _counts = [];
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    private string? TabParam { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Enum.TryParse<NotificationChannel>(TabParam, true, out var c)) _tab = c;
+        await base.OnInitializedAsync();
+    }
+
+    protected override bool ShouldReload(InventoryChange change) => change == InventoryChange.Notified;
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Query.ListAsync(_tab, 50);
+        _counts = await Query.CountsAsync();
+    }
+
+    private async Task SwitchAsync(NotificationChannel c)
+    {
+        _tab = c;
+        await LoadAsync();
+    }
+
+    private static string TabName(NotificationChannel c) => c switch
+    {
+        NotificationChannel.InApp => "画面のお知らせ",
+        NotificationChannel.Email => "メール（送信箱）",
+        NotificationChannel.Slack => "Slack",
+        NotificationChannel.Chatwork => "Chatwork",
+        _ => c.ToString(),
+    };
+
+    private static string StatusName(NotificationStatus s) => s switch
+    {
+        NotificationStatus.Shown => "お知らせ",
+        NotificationStatus.Outbox => "送信箱（送っていません）",
+        NotificationStatus.Mock => "モック（送っていません）",
+        NotificationStatus.Sent => "送信済み",
+        NotificationStatus.Failed => "失敗",
+        _ => s.ToString(),
+    };
+
+    private static string StatusClass(NotificationStatus s) => s switch
+    {
+        NotificationStatus.Sent => "badge-ok",
+        NotificationStatus.Failed => "badge-warn",
+        NotificationStatus.Shown => "badge-brand",
+        _ => "badge-muted",
+    };
+
+    private static RenderFragment StatusBadge(bool enabled, bool live) => __builder =>
+    {
+        if (!enabled)
+        {
+            <span class="badge badge-muted">止めている</span>
+        }
+        else if (live)
+        {
+            <span class="badge badge-ok">送る</span>
+        }
+        else
+        {
+            <span class="badge badge-info">モック（中身を記録するだけ）</span>
+        }
+    };
+}

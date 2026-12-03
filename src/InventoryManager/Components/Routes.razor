@@ -1,0 +1,28 @@
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)">
+            <NotAuthorized>
+                @if (context.User.Identity?.IsAuthenticated != true)
+                {
+                    <RedirectToLogin />
+                }
+                else
+                {
+                    <div class="empty">
+                        <p>この画面は管理者だけが使えます。</p>
+                        <a class="btn btn-primary" href="/movements">入出庫の記録へ</a>
+                    </div>
+                }
+            </NotAuthorized>
+            <Authorizing>
+                <p class="muted">読み込み中…</p>
+            </Authorizing>
+        </AuthorizeRouteView>
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(MainLayout)">
+            <div class="empty">ページが見つかりません。</div>
+        </LayoutView>
+    </NotFound>
+</Router>

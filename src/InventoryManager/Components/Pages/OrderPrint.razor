@@ -1,0 +1,93 @@
+@page "/orders/{Id:int}/print"
+@layout PlainLayout
+@attribute [Authorize(Roles = Roles.Admin)]
+@attribute [ExcludeFromInteractiveRouting]
+@inject OrderService OrderSvc
+@inject IOptions<ShopOptions> Shop
+
+<PageTitle>発注書 @_order?.Number</PageTitle>
+
+@if (_order is null)
+{
+    <p>発注書が見つかりません。</p>
+    return;
+}
+
+<div class="print-toolbar no-print">
+    <a href="/orders/@_order.Id">← 発注書の画面に戻る</a>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary" onclick="window.print()">印刷する（PDF に保存もできます）</button>
+</div>
+
+<article class="po-sheet">
+    <header class="po-head">
+        <h1>発 注 書</h1>
+        <dl class="po-meta">
+            <div><dt>発注番号</dt><dd class="mono">@_order.Number</dd></div>
+            <div><dt>発注日</dt><dd>@Fmt.DateLong(DateOnly.FromDateTime(_order.OrderedAt))</dd></div>
+            <div><dt>納品希望日</dt><dd>@Fmt.DateLong(_order.ExpectedOn)</dd></div>
+        </dl>
+    </header>
+
+    <div class="po-parties">
+        <div class="po-to">
+            <p class="po-supplier">@_order.Supplier?.Name 御中</p>
+            @if (_order.Supplier is { } s)
+            {
+                <p class="small">
+                    @if (!string.IsNullOrEmpty(s.ContactName)) { <span>@s.ContactName 様<br /></span> }
+                    @if (!string.IsNullOrEmpty(s.Phone)) { <span>TEL @s.Phone</span> }
+                    @if (!string.IsNullOrEmpty(s.Fax)) { <span>　FAX @s.Fax</span> }
+                    @if (!string.IsNullOrEmpty(s.Email)) { <br /><span>@s.Email</span> }
+                </p>
+            }
+            <p>下記のとおり発注いたします。</p>
+        </div>
+        <div class="po-from">
+            <p><strong>@Shop.Value.Name</strong></p>
+            <p class="small">@Shop.Value.Address<br />TEL @Shop.Value.Phone<br />担当: @_order.OrderedBy</p>
+        </div>
+    </div>
+
+    <p class="po-total">ご発注金額（税抜） <strong>@Fmt.Yen(_order.Total)</strong></p>
+
+    <table class="po-table">
+        <thead>
+            <tr><th class="center">No.</th><th>品名</th><th class="num">数量</th><th>単位</th><th class="num">単価</th><th class="num">金額</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var (l, i) in _order.Lines.Select((l, i) => (l, i)))
+            {
+                <tr>
+                    <td class="center">@(i + 1)</td>
+                    <td>@l.Product?.Name</td>
+                    <td class="num">@l.Quantity</td>
+                    <td>@l.Product?.Unit</td>
+                    <td class="num">@Fmt.Num(l.UnitPrice)</td>
+                    <td class="num">@Fmt.Num(l.Quantity * l.UnitPrice)</td>
+                </tr>
+            }
+            @for (var i = _order.Lines.Count; i < 8; i++)
+            {
+                <tr class="blank"><td class="center">@(i + 1)</td><td></td><td></td><td></td><td></td><td></td></tr>
+            }
+        </tbody>
+        <tfoot>
+            <tr><th colspan="5" class="num">合計（税抜）</th><th class="num">@Fmt.Num(_order.Total)</th></tr>
+        </tfoot>
+    </table>
+
+    <div class="po-note">
+        <p class="small"><strong>備考</strong></p>
+        <p class="small">@(_order.Note ?? "消費税は別途ご請求ください。納品の際は、この発注番号をお書き添えください。")</p>
+    </div>
+    <p class="po-demo small">※ デモ用の発注書です。店名・仕入先・金額はすべて架空です。 制作: ひまつくり工房</p>
+</article>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private PurchaseOrder? _order;
+
+    protected override async Task OnInitializedAsync() => _order = await OrderSvc.GetAsync(Id);
+}

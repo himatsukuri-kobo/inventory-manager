@@ -1,0 +1,105 @@
+@page "/suppliers"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inject CatalogService Catalog
+@inject CurrentActor Me
+
+<PageTitle>仕入先 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>仕入先</h1>
+        <p class="muted">発注のしかた（メール・FAX・Web）と、届くまでの日数（リードタイム）を登録します。連絡先はすべて架空です。</p>
+    </div>
+    <button type="button" class="btn btn-ghost" @onclick="() => Edit(new Supplier { LeadTimeDays = 2 })">＋ 仕入先を登録</button>
+</div>
+
+@if (_message is not null)
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-error")" role="status">@_message</div>
+}
+
+@if (_editing is not null)
+{
+    <section class="card">
+        <h2>@(_editing.Id == 0 ? "仕入先を登録" : _editing.Name + " を編集")</h2>
+        <EditForm Model="_editing" OnValidSubmit="SaveAsync" FormName="supplier">
+            <DataAnnotationsValidator />
+            <ValidationSummary class="alert alert-error" />
+            <div class="form-grid">
+                <label class="field span-2"><span>名前</span><InputText @bind-Value="_editing.Name" /></label>
+                <label class="field"><span>担当者</span><InputText @bind-Value="_editing.ContactName" /></label>
+                <label class="field"><span>電話</span><InputText @bind-Value="_editing.Phone" /></label>
+                <label class="field"><span>FAX</span><InputText @bind-Value="_editing.Fax" /></label>
+                <label class="field"><span>メール</span><InputText @bind-Value="_editing.Email" /></label>
+                <label class="field"><span>発注のしかた</span>
+                    <InputSelect @bind-Value="_editing.OrderMethod">
+                        @foreach (var m in Enum.GetValues<OrderMethod>())
+                        {
+                            <option value="@m">@OrderService.MethodName(m)</option>
+                        }
+                    </InputSelect>
+                </label>
+                <label class="field"><span>リードタイム（日）</span><InputNumber @bind-Value="_editing.LeadTimeDays" /></label>
+                <label class="field span-2"><span>Web の注文ページ</span><InputText @bind-Value="_editing.WebUrl" /></label>
+                <label class="field span-2"><span>メモ</span><InputText @bind-Value="_editing.Note" /></label>
+            </div>
+            <div class="card-actions">
+                <button type="button" class="btn btn-ghost" @onclick="() => _editing = null">やめる</button>
+                <button type="submit" class="btn btn-primary">保存する</button>
+            </div>
+        </EditForm>
+    </section>
+}
+
+<div class="supplier-grid">
+    @foreach (var s in _suppliers)
+    {
+        <section class="card">
+            <div class="card-head">
+                <h2>@s.Name</h2>
+                <button type="button" class="link-button" @onclick="() => Edit(s)">編集</button>
+            </div>
+            <p><span class="badge badge-brand">@OrderService.MethodName(s.OrderMethod)</span> 届くまで @s.LeadTimeDays 日 ・ @s.Products.Count(p => p.IsActive) 品目</p>
+            <dl class="kv small">
+                @if (!string.IsNullOrEmpty(s.ContactName)) { <dt>担当</dt><dd>@s.ContactName</dd> }
+                @if (!string.IsNullOrEmpty(s.Phone)) { <dt>電話</dt><dd>@s.Phone</dd> }
+                @if (!string.IsNullOrEmpty(s.Fax)) { <dt>FAX</dt><dd>@s.Fax</dd> }
+                @if (!string.IsNullOrEmpty(s.Email)) { <dt>メール</dt><dd>@s.Email</dd> }
+                @if (!string.IsNullOrEmpty(s.WebUrl)) { <dt>Web</dt><dd>@s.WebUrl</dd> }
+                @if (!string.IsNullOrEmpty(s.Note)) { <dt>メモ</dt><dd>@s.Note</dd> }
+            </dl>
+        </section>
+    }
+</div>
+
+@code {
+    private List<Supplier> _suppliers = [];
+    private Supplier? _editing;
+    private string? _message;
+    private bool _ok;
+
+    protected override async Task OnInitializedAsync() => _suppliers = await Catalog.SuppliersAsync();
+
+    private void Edit(Supplier s)
+    {
+        _editing = new Supplier
+        {
+            Id = s.Id, Name = s.Name, ContactName = s.ContactName, Phone = s.Phone, Fax = s.Fax, Email = s.Email,
+            WebUrl = s.WebUrl, OrderMethod = s.OrderMethod, LeadTimeDays = s.LeadTimeDays, Note = s.Note,
+        };
+        _message = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editing is null) return;
+        var r = await Catalog.SaveSupplierAsync(_editing, await Me.GetAsync());
+        _ok = r.Ok;
+        _message = r.Ok ? "保存しました。" : r.Error;
+        if (r.Ok)
+        {
+            _editing = null;
+            _suppliers = await Catalog.SuppliersAsync();
+        }
+    }
+}

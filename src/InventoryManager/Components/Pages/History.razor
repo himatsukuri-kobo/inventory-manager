@@ -1,0 +1,81 @@
+@page "/history"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject DashboardService Dashboard
+@inject CatalogService Catalog
+@inject ShopClock Clock
+
+<PageTitle>入出庫の履歴 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>入出庫の履歴</h1>
+        <p class="muted">在庫の数は、ここに並んでいる記録の合計です。記録は消さずに残し、数え直したときは棚卸調整で合わせます。</p>
+    </div>
+</div>
+
+<div class="filters">
+    <label>期間 <input type="date" @bind="_from" @bind:after="LoadAsync" /></label>
+    <span>〜</span>
+    <input type="date" @bind="_to" @bind:after="LoadAsync" aria-label="期間の終わり" />
+    <select @bind="_productId" @bind:after="LoadAsync" aria-label="商品">
+        <option value="0">すべての商品</option>
+        @foreach (var p in _products)
+        {
+            <option value="@p.Product.Id">@p.Product.Name</option>
+        }
+    </select>
+    <select @bind="_type" aria-label="種類">
+        <option value="">すべての種類</option>
+        @foreach (var t in Enum.GetValues<MovementType>())
+        {
+            <option value="@t">@StockMath.TypeLongName(t)</option>
+        }
+    </select>
+    <span class="grow"></span>
+    <span class="small muted">@Rows.Count() 件@(_rows.Count >= 300 ? "（新しい300件まで）" : "")</span>
+</div>
+
+<div class="card flush scroll-x">
+    <table class="table">
+        <thead>
+            <tr><th>日時</th><th>種類</th><th>商品</th><th class="num">増減</th><th class="num">記録後の在庫</th><th>担当</th><th>メモ</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var m in Rows)
+            {
+                <tr>
+                    <td class="small nowrap">@Fmt.DateTime(m.OccurredAt)</td>
+                    <td><span class="mv @Fmt.MovementClass(m.Type)">@StockMath.TypeName(m.Type)</span></td>
+                    <td>@m.Product?.Name</td>
+                    <td class="num"><strong>@Fmt.Signed(m.Delta)</strong></td>
+                    <td class="num">@m.StockAfter <span class="small muted">@m.Product?.Unit</span></td>
+                    <td class="small">@m.Actor</td>
+                    <td class="small muted">@m.Note</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<StockMovement> _rows = [];
+    private List<StockRow> _products = [];
+    private DateOnly _from;
+    private DateOnly _to;
+    private int _productId;
+    private string _type = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _to = Clock.Today;
+        _from = _to.AddDays(-6);
+        _products = await Catalog.StockListAsync(includeInactive: true);
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task LoadAsync() =>
+        _rows = await Dashboard.MovementsAsync(_from, _to, _productId == 0 ? null : _productId);
+
+    private IEnumerable<StockMovement> Rows => _rows.Where(m => _type == "" || m.Type.ToString() == _type);
+}

@@ -1,0 +1,143 @@
+@page "/orders/{Id:int}"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject OrderService OrderSvc
+@inject CurrentActor Me
+
+<PageTitle>@(_order?.Number ?? "発注書") | 在庫・発注</PageTitle>
+
+@if (_order is null)
+{
+    <div class="empty">発注書が見つかりません。</div>
+    return;
+}
+
+<div class="page-head">
+    <div>
+        <p class="eyebrow"><a href="/orders">発注書・入荷</a> ／ @_order.Number</p>
+        <h1>@_order.Supplier?.Name への発注 <span class="badge @(_order.Status == PurchaseOrderStatus.Ordered ? "badge-info" : _order.Status == PurchaseOrderStatus.Received ? "badge-ok" : "badge-muted")">@OrderService.StatusName(_order.Status)</span></h1>
+        <p class="muted">発注 @Fmt.DateTime(_order.OrderedAt)（@_order.OrderedBy）・ 届く予定 @Fmt.Date(_order.ExpectedOn) @(_order.ReceivedAt is { } r ? $"・ 入荷 {Fmt.DateTime(r)}" : "")</p>
+    </div>
+    <a class="btn btn-ghost" href="/orders/@_order.Id/print" target="_blank">発注書を開く（印刷用）</a>
+</div>
+
+@if (Placed && _order.Status == PurchaseOrderStatus.Ordered)
+{
+    <div class="alert alert-success" role="status">
+        発注済みにしました。この数は「発注中」になり、発注リストの計算から引かれます。
+        @if (_order.Supplier is { } s)
+        {
+            <span>@(s.OrderMethod switch { OrderMethod.Fax => "発注書を印刷して FAX してください。", OrderMethod.Email => $"発注書を PDF に保存して {s.Email} に送ってください。", _ => "仕入先の Web サイトから、同じ内容で注文してください。" })</span>
+        }
+    </div>
+}
+@if (_message is not null)
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-error")" role="status">@_message</div>
+}
+
+<section class="card">
+    <div class="scroll-x">
+        <table class="table">
+            <thead>
+                <tr><th>商品</th><th class="num">発注数</th><th class="num">入荷済み</th><th class="num">残り</th><th class="num">単価</th><th class="num">金額</th>
+                    @if (_order.Status == PurchaseOrderStatus.Ordered)
+                    {
+                        <th class="num">今回届いた数</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var l in _order.Lines)
+                {
+                    <tr>
+                        <td>@l.Product?.Name</td>
+                        <td class="num">@l.Quantity <span class="small muted">@l.Product?.Unit</span></td>
+                        <td class="num">@l.ReceivedQuantity</td>
+                        <td class="num">@(l.Remaining > 0 ? l.Remaining.ToString(CultureInfo.InvariantCulture) : "—")</td>
+                        <td class="num">@Fmt.Num(l.UnitPrice)</td>
+                        <td class="num">@Fmt.Num(l.Quantity * l.UnitPrice)</td>
+                        @if (_order.Status == PurchaseOrderStatus.Ordered)
+                        {
+                            <td class="num">
+                                @if (l.Remaining > 0)
+                                {
+                                    <input class="qty-input" type="number" inputmode="numeric" min="0" max="@l.Remaining" value="@Received(l)" @onchange="e => SetReceived(l, e.Value)" aria-label="@l.Product?.Name の届いた数" />
+                                }
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr><th colspan="5">合計（税抜）</th><th class="num">@Fmt.Yen(_order.Total)</th>
+                    @if (_order.Status == PurchaseOrderStatus.Ordered)
+                    {
+                        <th></th>
+                    }
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+    @if (_order.Status == PurchaseOrderStatus.Ordered)
+    {
+        <div class="card-actions">
+            <button type="button" class="btn btn-danger-ghost" disabled="@_busy" @onclick="CancelAsync">発注を取り消す</button>
+            <span class="grow"></span>
+            <button type="button" class="btn btn-primary" disabled="@_busy" @onclick="ReceiveAsync">入荷を記録する</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "placed")]
+    private int? PlacedParam { get; set; }
+
+    private bool Placed => PlacedParam == 1;
+    private PurchaseOrder? _order;
+    private readonly Dictionary<int, int> _received = [];
+    private string? _message;
+    private bool _ok;
+    private bool _busy;
+
+    protected override async Task LoadAsync() => _order = await OrderSvc.GetAsync(Id);
+
+    private int Received(PurchaseOrderLine l) => _received.TryGetValue(l.Id, out var q) ? q : l.Remaining;
+
+    private void SetReceived(PurchaseOrderLine l, object? value)
+    {
+        if (int.TryParse(value?.ToString(), out var n)) _received[l.Id] = Math.Clamp(n, 0, l.Remaining);
+    }
+
+    private async Task ReceiveAsync()
+    {
+        if (_order is null) return;
+        _busy = true;
+        try
+        {
+            var map = _order.Lines.Where(l => l.Remaining > 0).ToDictionary(l => l.Id, Received);
+            var r = await OrderSvc.ReceiveAsync(_order.Id, await Me.GetAsync(), map);
+            _ok = r.Succeeded;
+            _message = r.Succeeded
+                ? (r.Order?.Status == PurchaseOrderStatus.Received ? "入荷を記録しました。全部届いたので、この発注書は「入荷済み」になりました。" : "入荷を記録しました。まだ届いていない分は「発注中」のまま残ります。")
+                : r.Error;
+            _received.Clear();
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_order is null) return;
+        var r = await OrderSvc.CancelAsync(_order.Id, await Me.GetAsync());
+        _ok = r.Succeeded;
+        _message = r.Succeeded ? "発注を取り消しました。発注リストに戻ります。" : r.Error;
+        await LoadAsync();
+    }
+}

@@ -1,0 +1,141 @@
+@page "/products/new"
+@page "/products/{Id:int}"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inject CatalogService Catalog
+@inject DashboardService Dashboard
+@inject CurrentActor Me
+@inject NavigationManager Nav
+@inject ShopClock Clock
+
+<PageTitle>@(Id is null ? "商品を登録" : _model.Name) | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <p class="eyebrow"><a href="/stock">在庫一覧</a> ／ @(Id is null ? "新しい商品" : _model.Name)</p>
+        <h1>@(Id is null ? "商品を登録" : _model.Name)</h1>
+    </div>
+    @if (Id is not null)
+    {
+        <a class="btn btn-ghost" href="/movements?product=@Id">入出庫を記録</a>
+    }
+</div>
+
+@if (_message is not null)
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-error")" role="status">@_message</div>
+}
+
+<div class="grid-2">
+    <section class="card">
+        <EditForm Model="_model" OnValidSubmit="SaveAsync" FormName="product">
+            <DataAnnotationsValidator />
+            <ValidationSummary class="alert alert-error" />
+            <div class="form-grid">
+                <label class="field span-2"><span>商品名</span><InputText @bind-Value="_model.Name" /></label>
+                <label class="field"><span>カテゴリ</span><InputText @bind-Value="_model.Category" list="categories" /></label>
+                <datalist id="categories">
+                    @foreach (var c in _categories)
+                    {
+                        <option value="@c"></option>
+                    }
+                </datalist>
+                <label class="field"><span>単位</span><InputText @bind-Value="_model.Unit" placeholder="袋(1kg)・本・個" /></label>
+                <label class="field span-2">
+                    <span>仕入先</span>
+                    <InputSelect @bind-Value="_model.SupplierId">
+                        <option value="0">選んでください</option>
+                        @foreach (var s in _suppliers)
+                        {
+                            <option value="@s.Id">@s.Name（@OrderService.MethodName(s.OrderMethod)・@s.LeadTimeDays 日）</option>
+                        }
+                    </InputSelect>
+                </label>
+                <label class="field"><span>発注点 <small class="muted">これを下回ったら知らせる</small></span><InputNumber @bind-Value="_model.ReorderPoint" /></label>
+                <label class="field"><span>適正在庫 <small class="muted">発注でここまで戻す</small></span><InputNumber @bind-Value="_model.TargetStock" /></label>
+                <label class="field"><span>1回の発注単位（ロット）</span><InputNumber @bind-Value="_model.OrderLot" /></label>
+                <label class="field"><span>単価（税抜・円）</span><InputNumber @bind-Value="_model.UnitPrice" /></label>
+                <label class="check span-2"><InputCheckbox @bind-Value="_model.IsActive" /> 使っている（外すと一覧・発注・アラートから外れます）</label>
+            </div>
+            <p class="small muted">在庫の数はここでは変えられません。入出庫か棚卸で記録します（あとから理由を追えるように）。</p>
+            <div class="card-actions">
+                <a class="btn btn-ghost" href="/stock">戻る</a>
+                <button type="submit" class="btn btn-primary">保存する</button>
+            </div>
+        </EditForm>
+    </section>
+
+    @if (_trend is not null)
+    {
+        <section class="card">
+            <h2>直近14日の在庫</h2>
+            <p class="big">いま <strong class="qty @(_trend.Product.IsBelowReorderPoint ? "warn-text" : "")">@_trend.Product.Stock</strong> @_trend.Product.Unit
+                <span class="small muted">（発注点 @_trend.Product.ReorderPoint ・ 適正 @_trend.Product.TargetStock @(_trend.OnOrder > 0 ? $"・ 発注中 {_trend.OnOrder}" : "")）</span></p>
+            <div class="spark-lg">@((MarkupString)Sparkline.Svg(_trend.Daily, _trend.Product.ReorderPoint, _trend.FirstDay, _trend.Product.Unit, $"{_trend.Product.Name} の直近14日の在庫"))</div>
+            <p class="small muted legend-line"><span class="key-line"></span>在庫（その日の終わり） <span class="key-ref"></span>発注点</p>
+            <div class="scroll-x">
+                <table class="table small">
+                    <thead><tr>@for (var i = 0; i < _trend.Daily.Length; i++) { var d = _trend.FirstDay.AddDays(i); <th class="num">@d.Month/@d.Day</th> }</tr></thead>
+                    <tbody><tr>@foreach (var v in _trend.Daily) { <td class="num @(v < _trend.Product.ReorderPoint ? "warn-text" : "")">@v</td> }</tr></tbody>
+                </table>
+            </div>
+            <h3>最近の入出庫</h3>
+            <ul class="feed">
+                @foreach (var m in _recent)
+                {
+                    <li>
+                        <span class="small muted">@Fmt.DateTime(m.OccurredAt)</span>
+                        <span class="mv @Fmt.MovementClass(m.Type)">@StockMath.TypeName(m.Type)</span>
+                        <span class="grow small muted">@m.Actor @m.Note</span>
+                        <span class="num"><strong>@Fmt.Signed(m.Delta)</strong> → @m.StockAfter</span>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private Product _model = new() { IsActive = true, OrderLot = 1, TargetStock = 1 };
+    private List<Supplier> _suppliers = [];
+    private List<string> _categories = [];
+    private ItemTrend? _trend;
+    private List<StockMovement> _recent = [];
+    private string? _message;
+    private bool _ok;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _suppliers = await Catalog.SuppliersAsync();
+        _categories = await Catalog.CategoriesAsync();
+        if (Id is { } id)
+        {
+            var p = await Catalog.GetProductAsync(id);
+            if (p is null)
+            {
+                Nav.NavigateTo("/stock");
+                return;
+            }
+
+            _model = p;
+            _trend = await Dashboard.TrendAsync(id);
+            _recent = (await Dashboard.MovementsAsync(Clock.Today.AddDays(-30), Clock.Today, id)).Take(8).ToList();
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        var r = await Catalog.SaveProductAsync(_model, await Me.GetAsync());
+        _ok = r.Ok;
+        _message = r.Ok ? "保存しました。" : r.Error;
+        if (r.Ok && Id is null)
+        {
+            Nav.NavigateTo($"/products/{r.Id}");
+        }
+        else if (r.Ok)
+        {
+            _trend = await Dashboard.TrendAsync(r.Id);
+        }
+    }
+}

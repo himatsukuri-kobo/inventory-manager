@@ -1,0 +1,103 @@
+@page "/stock"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject CatalogService Catalog
+
+<PageTitle>在庫一覧 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>在庫一覧</h1>
+        <p class="muted">発注点を下回った品目は色と「▲ 要発注」で目立たせています。すでに発注してある品目は「発注済み」です。</p>
+    </div>
+    <a class="btn btn-ghost" href="/products/new">＋ 商品を登録</a>
+</div>
+
+<div class="filters">
+    <input type="search" placeholder="商品名で探す" @bind="_q" @bind:event="oninput" aria-label="商品名で探す" />
+    <select @bind="_category" aria-label="カテゴリ">
+        <option value="">すべてのカテゴリ</option>
+        @foreach (var c in _categories)
+        {
+            <option value="@c">@c</option>
+        }
+    </select>
+    <label class="check"><input type="checkbox" @bind="_onlyNeeds" /> 要発注だけ</label>
+    <label class="check"><input type="checkbox" @bind="_includeInactive" @bind:after="LoadAsync" /> 使っていない商品も</label>
+    <span class="grow"></span>
+    <span class="muted small">@Rows.Count() 品目 ・ 在庫金額 @Fmt.Yen(Rows.Sum(r => r.StockValue))</span>
+</div>
+
+<div class="scroll-x card flush">
+    <table class="table stock-table">
+        <thead>
+            <tr>
+                <th>状態</th>
+                <th>商品</th>
+                <th>カテゴリ</th>
+                <th>仕入先</th>
+                <th class="num">現在庫</th>
+                <th class="num">発注点</th>
+                <th class="num">適正在庫</th>
+                <th class="num">発注中</th>
+                <th class="num">単価</th>
+                <th class="num">在庫金額</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in Rows)
+            {
+                var p = r.Product;
+                <tr class="@(r.NeedsOrder ? (r.Covered ? "row-covered" : "row-warn") : "") @(p.IsActive ? "" : "row-inactive")">
+                    <td>
+                        @if (!p.IsActive)
+                        {
+                            <span class="badge badge-muted">無効</span>
+                        }
+                        else if (r.NeedsOrder && !r.Covered)
+                        {
+                            <span class="badge badge-warn">▲ 要発注</span>
+                        }
+                        else if (r.NeedsOrder)
+                        {
+                            <span class="badge badge-info">発注済み</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-ok">十分</span>
+                        }
+                    </td>
+                    <td><a href="/products/@p.Id">@p.Name</a></td>
+                    <td class="small">@p.Category</td>
+                    <td class="small">@p.Supplier?.Name</td>
+                    <td class="num"><strong class="qty">@p.Stock</strong> <span class="small muted">@p.Unit</span></td>
+                    <td class="num">@p.ReorderPoint</td>
+                    <td class="num">@p.TargetStock</td>
+                    <td class="num">@(r.OnOrder > 0 ? r.OnOrder.ToString(CultureInfo.InvariantCulture) : "—")</td>
+                    <td class="num">@Fmt.Num(p.UnitPrice)</td>
+                    <td class="num">@Fmt.Num(r.StockValue)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<StockRow> _rows = [];
+    private List<string> _categories = [];
+    private string _q = "";
+    private string _category = "";
+    private bool _onlyNeeds;
+    private bool _includeInactive;
+
+    protected override async Task LoadAsync()
+    {
+        _rows = await Catalog.StockListAsync(_includeInactive);
+        _categories = await Catalog.CategoriesAsync();
+    }
+
+    private IEnumerable<StockRow> Rows => _rows
+        .Where(r => string.IsNullOrWhiteSpace(_q) || r.Product.Name.Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase))
+        .Where(r => _category == "" || r.Product.Category == _category)
+        .Where(r => !_onlyNeeds || r.NeedsOrder);
+}

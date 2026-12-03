@@ -1,0 +1,187 @@
+@page "/"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inherits LiveComponent
+@inject DashboardService Dashboard
+@inject NotificationQuery Notifications
+@inject ShopClock Clock
+
+<PageTitle>ダッシュボード | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>ダッシュボード</h1>
+        <p class="muted">@Fmt.DateLong(Clock.Today) の在庫。ほかの端末で入出庫を記録すると、この画面もすぐ変わります。</p>
+    </div>
+    <span class="live-dot" title="自動で更新中">自動で更新</span>
+</div>
+
+@if (_summary is null)
+{
+    <p class="muted">読み込み中…</p>
+    return;
+}
+
+<section class="stats" aria-label="今日のまとめ">
+    <a class="stat stat-warn" href="/orders/plan">
+        <span class="stat-label">要発注</span>
+        <span class="stat-value">@_summary.NeedsOrderCount<small>品目</small></span>
+        <span class="stat-note">@(_summary.NotOrderedCount > 0 ? $"うち未発注 {_summary.NotOrderedCount} 品目 → 発注リストへ" : "すべて発注済み")</span>
+    </a>
+    <a class="stat" href="/history">
+        <span class="stat-label">今日の入出庫</span>
+        <span class="stat-value">@(_summary.TodayReceiveCount + _summary.TodayOutCount + _summary.TodayWasteCount)<small>件</small></span>
+        <span class="stat-note">入荷 @_summary.TodayReceiveCount ・ 出庫 @_summary.TodayOutCount ・ 廃棄 @_summary.TodayWasteCount</span>
+    </a>
+    <a class="stat" href="/stock">
+        <span class="stat-label">在庫金額（仕入れ値）</span>
+        <span class="stat-value">@Fmt.Num(_summary.StockValue)<small>円</small></span>
+        <span class="stat-note">@_summary.ProductCount 品目の合計</span>
+    </a>
+    <a class="stat" href="/orders">
+        <span class="stat-label">発注中（未入荷）</span>
+        <span class="stat-value">@_summary.OpenOrderCount<small>件</small></span>
+        <span class="stat-note">@Fmt.Yen(_summary.OpenOrderAmount) 分が届く予定</span>
+    </a>
+</section>
+
+<div class="grid-2">
+    <section class="card">
+        <div class="card-head">
+            <h2>要発注の品目と、直近14日の在庫</h2>
+            <a class="text-link" href="/orders/plan">発注リストへ →</a>
+        </div>
+        @if (_trends.Count == 0)
+        {
+            <div class="empty">発注点を下回っている品目はありません。</div>
+        }
+        else
+        {
+            <p class="small muted legend-line">
+                <span class="key-line"></span>在庫（その日の終わり）
+                <span class="key-ref"></span>発注点
+                ・ 点にカーソルを置くと日ごとの数が出ます
+            </p>
+            <table class="table trend-table">
+                <thead>
+                    <tr><th>商品</th><th class="num">在庫 / 発注点</th><th>直近14日</th><th class="num">14日前 → 今日</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in _trends)
+                    {
+                        <tr>
+                            <td>
+                                <a href="/products/@t.Product.Id">@t.Product.Name</a>
+                                <div class="small muted">@t.Product.Supplier?.Name</div>
+                            </td>
+                            <td class="num">
+                                <strong class="warn-text">@t.Product.Stock</strong> / @t.Product.ReorderPoint <span class="small muted">@t.Product.Unit</span>
+                                @if (t.OnOrder > 0)
+                                {
+                                    <div><span class="badge badge-info">発注中 @t.OnOrder</span></div>
+                                }
+                            </td>
+                            <td>@((MarkupString)Sparkline.Svg(t.Daily, t.Product.ReorderPoint, t.FirstDay, t.Product.Unit, $"{t.Product.Name} の直近14日の在庫"))</td>
+                            <td class="num nowrap">@t.Daily[0] → <strong>@t.Daily[^1]</strong></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <details class="table-alt">
+                <summary>同じ数字を表で見る</summary>
+                <div class="scroll-x">
+                    <table class="table small">
+                        <thead>
+                            <tr>
+                                <th>商品</th>
+                                @for (var i = 0; i < DashboardService.TrendDays; i++)
+                                {
+                                    var d = _trends[0].FirstDay.AddDays(i);
+                                    <th class="num">@d.Month/@d.Day</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var t in _trends)
+                            {
+                                <tr>
+                                    <th>@t.Product.Name</th>
+                                    @foreach (var v in t.Daily)
+                                    {
+                                        <td class="num @(v < t.Product.ReorderPoint ? "warn-text" : "")">@v</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        }
+    </section>
+
+    <div class="stack">
+        <section class="card">
+            <div class="card-head">
+                <h2>今日の入出庫</h2>
+                <a class="text-link" href="/movements">記録する →</a>
+            </div>
+            @if (_today.Count == 0)
+            {
+                <div class="empty">今日はまだ記録がありません。</div>
+            }
+            else
+            {
+                <ul class="feed">
+                    @foreach (var m in _today)
+                    {
+                        <li>
+                            <span class="mv @Fmt.MovementClass(m.Type)">@StockMath.TypeName(m.Type)</span>
+                            <span class="grow">@m.Product?.Name <span class="muted small">@m.Actor</span></span>
+                            <span class="num"><strong>@Fmt.Signed(m.Delta)</strong> <span class="small muted">→ @m.StockAfter</span></span>
+                            <span class="small muted">@Fmt.Time(m.OccurredAt)</span>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="card">
+            <div class="card-head">
+                <h2>続いている発注点アラート</h2>
+                <a class="text-link" href="/notifications">通知 →</a>
+            </div>
+            @if (_alerts.Count == 0)
+            {
+                <div class="empty">ありません。</div>
+            }
+            else
+            {
+                <ul class="feed">
+                    @foreach (var a in _alerts.Take(8))
+                    {
+                        <li>
+                            <span class="badge badge-warn">▲ 要発注</span>
+                            <span class="grow">@a.Product?.Name</span>
+                            <span class="small muted">@Fmt.DateTime(a.CreatedAt) から</span>
+                        </li>
+                    }
+                </ul>
+                <p class="small muted">同じ商品のお知らせは、入荷して発注点以上に戻るまで1回だけです。</p>
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    private DashboardSummary? _summary;
+    private List<ItemTrend> _trends = [];
+    private List<StockMovement> _today = [];
+    private List<StockAlert> _alerts = [];
+
+    protected override async Task LoadAsync()
+    {
+        _summary = await Dashboard.SummaryAsync();
+        _trends = await Dashboard.NeedsOrderTrendsAsync();
+        _today = await Dashboard.TodayMovementsAsync(10);
+        _alerts = await Notifications.OpenAlertsAsync();
+    }
+}

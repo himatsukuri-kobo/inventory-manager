@@ -1,0 +1,130 @@
+@page "/stocktake"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inject StocktakeService Stocktakes
+@inject CurrentActor Me
+
+<PageTitle>棚卸 | 在庫・発注</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>棚卸</h1>
+        <p class="muted">数えた数をまとめて入れると、帳簿（入出庫の合計）との差異がその場で出ます。「差異を反映する」で、差のある品目だけ棚卸調整として記録します。空欄の品目は変えません。</p>
+    </div>
+</div>
+
+@if (_result is not null)
+{
+    <div class="alert @(_result.Succeeded ? "alert-success" : "alert-error")" role="status">
+        @if (_result.Succeeded)
+        {
+            <span>反映しました: 調整 @_result.Adjusted 品目、差なし @_result.Unchanged 品目（差異金額 @Fmt.Signed(_result.AmountDifference) 円）。</span>
+        }
+        else
+        {
+            @foreach (var e in _result.Errors)
+            {
+                <div>@e</div>
+            }
+        }
+    </div>
+}
+
+<div class="stocktake-bar">
+    <span>入力 <strong>@Entered</strong> / @_rows.Count 品目</span>
+    <span>差異あり <strong class="@(WithDiff > 0 ? "warn-text" : "")">@WithDiff</strong> 品目</span>
+    <span>差異金額 <strong>@Fmt.Signed(DiffAmount)</strong> 円</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-ghost" @onclick="Clear" disabled="@(Entered == 0)">入力を消す</button>
+    @if (_confirm)
+    {
+        <span class="small">差のある @WithDiff 品目を調整します。</span>
+        <button type="button" class="btn btn-ghost" @onclick="() => _confirm = false">やめる</button>
+        <button type="button" class="btn btn-primary" disabled="@_busy" @onclick="ApplyAsync">反映する</button>
+    }
+    else
+    {
+        <button type="button" class="btn btn-primary" disabled="@(Entered == 0)" @onclick="() => _confirm = true">差異を反映する</button>
+    }
+</div>
+
+@foreach (var group in _rows.GroupBy(r => r.Category))
+{
+    <section class="card flush">
+        <h2 class="card-title">@group.Key</h2>
+        <table class="table stocktake-table">
+            <thead>
+                <tr><th>商品</th><th class="num">帳簿の在庫</th><th class="num">数えた数</th><th class="num">差異</th><th class="num">差異金額</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in group)
+                {
+                    <tr class="@(r.Difference is { } d && d != 0 ? "row-diff" : "")">
+                        <td>@r.Name</td>
+                        <td class="num">@r.SystemStock <span class="small muted">@r.Unit</span></td>
+                        <td class="num">
+                            <div class="count-input">
+                                <input type="number" inputmode="numeric" min="0" @bind="r.Counted" @bind:event="oninput" aria-label="@r.Name の数えた数" />
+                                <button type="button" class="chip" title="帳簿と同じ数を入れる" @onclick="() => r.Counted = r.SystemStock">同じ</button>
+                            </div>
+                        </td>
+                        <td class="num">
+                            @if (r.Difference is { } diff)
+                            {
+                                <strong class="@(diff < 0 ? "warn-text" : diff > 0 ? "info-text" : "muted")">@Fmt.Signed(diff)</strong>
+                            }
+                        </td>
+                        <td class="num small">@(r.DifferenceAmount is { } a && a != 0 ? Fmt.Signed(a) : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </section>
+}
+
+@code {
+    private List<StocktakeRow> _rows = [];
+    private StocktakeResult? _result;
+    private bool _confirm;
+    private bool _busy;
+
+    [SupplyParameterFromQuery(Name = "demo")]
+    private int? Demo { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _rows = await Stocktakes.LoadAsync();
+        if (Demo == 1)
+        {
+            // 撮影用: いくつか数えた状態にする（差異の出方を見せる）
+            foreach (var (r, i) in _rows.Select((r, i) => (r, i)).Take(12))
+            {
+                r.Counted = i switch { 2 => Math.Max(0, r.SystemStock - 1), 5 => r.SystemStock + 1, 9 => Math.Max(0, r.SystemStock - 2), _ => r.SystemStock };
+            }
+        }
+    }
+
+    private int Entered => _rows.Count(r => r.Counted is not null);
+    private int WithDiff => _rows.Count(r => r.Difference is { } d && d != 0);
+    private int DiffAmount => _rows.Sum(r => r.DifferenceAmount ?? 0);
+
+    private void Clear()
+    {
+        foreach (var r in _rows) r.Counted = null;
+        _confirm = false;
+    }
+
+    private async Task ApplyAsync()
+    {
+        _busy = true;
+        try
+        {
+            _result = await Stocktakes.ApplyAsync(_rows, await Me.GetAsync());
+            _confirm = false;
+            _rows = await Stocktakes.LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

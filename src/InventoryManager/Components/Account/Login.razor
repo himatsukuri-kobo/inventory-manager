@@ -1,0 +1,102 @@
+@page "/Account/Login"
+@layout PlainLayout
+@attribute [ExcludeFromInteractiveRouting]
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<AppUser> SignInManager
+@inject UserManager<AppUser> Users
+@inject NavigationManager Nav
+@inject IOptions<ShopOptions> Shop
+
+<PageTitle>ログイン | 在庫・発注</PageTitle>
+
+<div class="login-page">
+    <div class="login-card">
+        <div class="login-brand">
+            <img src="favicon.svg" alt="" width="44" height="44" />
+            <div>
+                <strong>在庫・発注の管理</strong>
+                <div class="muted small">@Shop.Value.Name（架空のお店）</div>
+            </div>
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="alert alert-error" role="alert">@_error</div>
+        }
+
+        <EditForm Model="Input" method="post" OnValidSubmit="LoginAsync" FormName="login">
+            <DataAnnotationsValidator />
+            <label class="field">
+                <span>メールアドレス</span>
+                <InputText @bind-Value="Input.Email" id="email" autocomplete="username" inputmode="email" />
+                <ValidationMessage For="() => Input.Email" />
+            </label>
+            <label class="field">
+                <span>パスワード</span>
+                <InputText @bind-Value="Input.Password" id="password" type="password" autocomplete="current-password" />
+                <ValidationMessage For="() => Input.Password" />
+            </label>
+            <button type="submit" class="btn btn-primary btn-block">ログイン</button>
+        </EditForm>
+
+        <div class="demo-accounts">
+            <p class="small"><strong>デモ用のアカウント</strong>（パスワードはどちらも <code>Demo-2026!</code>）</p>
+            <table class="table small">
+                <tbody>
+                    <tr><th>管理者</th><td><code>admin@example.com</code></td><td>すべての画面</td></tr>
+                    <tr><th>スタッフ</th><td><code>staff@example.com</code></td><td>入出庫の記録だけ</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <p class="credit">在庫・発注の管理ツール デモ ／ 制作: ひまつくり工房</p>
+</div>
+
+@code {
+    private string? _error;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task LoginAsync()
+    {
+        var result = await SignInManager.PasswordSignInAsync(Input.Email.Trim(), Input.Password, isPersistent: true, lockoutOnFailure: true);
+        if (result.IsLockedOut)
+        {
+            _error = "続けて間違えたため、しばらくログインできません。5分ほど待ってから、もう一度お試しください。";
+            return;
+        }
+
+        if (!result.Succeeded)
+        {
+            _error = "メールアドレスかパスワードが違います。";
+            return;
+        }
+
+        var user = await Users.FindByEmailAsync(Input.Email.Trim());
+        var isAdmin = user is not null && await Users.IsInRoleAsync(user, Roles.Admin);
+        var target = isAdmin ? "/" : "/movements";
+        if (!string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/Account", StringComparison.OrdinalIgnoreCase))
+        {
+            // スタッフは管理者の画面に戻さない（入出庫へ）
+            target = isAdmin || ReturnUrl.StartsWith("/movements", StringComparison.OrdinalIgnoreCase) ? ReturnUrl : "/movements";
+        }
+
+        Nav.NavigateTo(target, forceLoad: true);
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "メールアドレスを入れてください。")]
+        public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "パスワードを入れてください。")]
+        public string Password { get; set; } = "";
+    }
+}
